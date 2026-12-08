@@ -256,6 +256,29 @@ ul{list-style:none;padding:0}
 #toast.on{opacity:1}
 @media (prefers-reduced-motion:reduce){#toast{transition:none}}
 @media (max-width:380px){.logo{height:40px}.stat b{font-size:24px}.two{grid-template-columns:1fr}}
+
+.calgrid{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;margin-bottom:6px}
+.calgrid .dow{text-align:center;font:700 11px var(--font-body);color:var(--muted);padding:4px 0}
+.calday{position:relative;aspect-ratio:1;min-height:44px;border-radius:10px;border:1px solid var(--line);background:var(--raise);color:var(--ink);font:600 15px var(--font-body);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;padding:0}
+.calday.today{border:2px solid var(--accent)}
+.calday[aria-pressed="true"]{background:var(--accent);color:var(--on-accent,#fff)}
+.calday .cnt{font:800 10px var(--font-body);font-style:normal;color:#fff;border-radius:99px;min-width:18px;padding:1px 5px;background:var(--ok)}
+.calday .cnt.bad{background:#c0392b}.calday .cnt.warn{background:#c9892b}.calday .cnt.mute{background:#7a8a85}
+
+.drag{flex:0 0 auto;min-width:44px;min-height:44px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--muted);font-size:20px;cursor:grab;touch-action:none;display:grid;place-items:center}
+.drag:active{cursor:grabbing}
+.blkedit .mv{min-width:40px;padding-left:0;padding-right:0}
+.blkedit-head{flex-wrap:wrap;align-items:center}
+.blkedit-head .blk-label{order:2;flex:1 1 100%;min-width:0}
+.blkedit-head [data-act="blk-rm"]{margin-left:auto}
+.blkedit.dragging{opacity:.9;border-color:var(--accent);box-shadow:0 8px 24px rgba(0,0,0,.25)}
+.coachnote{font-style:italic;color:var(--muted);white-space:pre-wrap;overflow-wrap:anywhere;margin:8px 0 0;border-left:3px solid var(--khaki);padding-left:10px}
+.sc-coach{font-style:italic;color:var(--muted);white-space:pre-wrap;overflow-wrap:anywhere;border-left:3px solid var(--khaki);padding-left:10px}
+.hit{display:block;width:100%;text-align:left;background:var(--raise);border:1px solid var(--line);border-radius:12px;padding:12px 14px;color:var(--ink);font:inherit;min-height:44px}
+.hit .sub{display:block;color:var(--muted);font-size:13px;margin-top:2px;overflow-wrap:anywhere}
+.lrow{padding:12px 0;border-bottom:1px solid var(--line)}
+.lrow .lr-top{display:flex;justify-content:space-between;gap:10px;align-items:baseline}
+.lrow .lr-sets{font:600 14px var(--font-mono);margin-top:4px;overflow-wrap:anywhere}
 </style>
 
 <div class="shell">
@@ -417,7 +440,7 @@ function firstName(id){return nameOf(id).split(' ')[0]}
 function dueInfo(id){
   var m=S.members[id],d=S.dues[id];if(!m||!d)return null;
   var days=diffDays(d.nextDue,TODAY());var lead=(S.settings.gym&&Number(S.settings.gym.leadDays))||3;
-  var st=!m.active?'frozen':days<0?'overdue':days<=lead?'soon':'ok';
+  var st=(!m.active||d.hold)?'frozen':days<0?'overdue':days<=lead?'soon':'ok';
   return {id:id,m:m,d:d,days:days,st:st};
 }
 function duesAll(){return Object.keys(S.members).map(dueInfo).filter(Boolean)}
@@ -427,16 +450,21 @@ function duesCounts(){
   return c;
 }
 function statusLabel(i){
-  if(i.st==='frozen')return 'Frozen';
+  if(i.st==='frozen')return i.d.hold?'On hold':'Frozen';
   if(i.st==='overdue')return plural(-i.days,'day')+' late';
   if(i.st==='soon')return i.days===0?'Due today':'Due in '+plural(i.days,'day');
   return 'Paid · '+fmtShort(i.d.nextDue);
 }
-function reminderText(i){
-  var g=S.settings.gym||{};var when=fmtDate(i.d.nextDue,{month:'long',day:'numeric'});
-  var state=i.days<0?'was due on '+when:i.days===0?'is due today':'is due on '+when;
-  return ('Hi '+i.m.name.split(' ')[0]+'! This is Forge Davao. Your '+(i.m.plan||'')+' membership ('+money(i.d.fee)+') '+state+'. '+(g.payNote||'')+' Thank you!').replace(/\s+/g,' ').trim();
+var SMS_ON=!!((window.FORGE_CONFIG||{}).autoSms);
+var DEF_TPL='Hi {first}! This is Forge Davao. Your {plan} membership {when}. {amount_line} {balance_line} {paynote} Thank you!';
+function fillTpl(tpl,i){
+  var g=S.settings.gym||{};var fee=Number(i.d.fee)||0,bal=Number(i.d.balance)||0;
+  var when=fmtDate(i.d.nextDue,{month:'long',day:'numeric'});
+  var w=i.days<0?'was due on '+when:i.days===0?'is due today':'is due on '+when;
+  var map={first:i.m.name.split(' ')[0],name:i.m.name,plan:i.m.plan||'',when:w,amount:fee?money(fee):'',amount_line:fee?'Amount due: '+money(fee)+'.':'',balance_line:bal>0?'Balance: '+money(bal)+'.':'',paynote:g.payNote||''};
+  return String(tpl||DEF_TPL).replace(/\{(\w+)\}/g,function(x,k){return map[k]==null?x:map[k]}).replace(/\s+/g,' ').trim();
 }
+function reminderText(i){return fillTpl((S.settings.gym||{}).smsTemplate,i)}
 function classesOn(date){var dow=parseD(date).getDay();return Object.keys(S.schedule).map(function(id){return Object.assign({id:id},S.schedule[id])}).filter(function(c){return c.day===dow}).sort(function(a,b){return a.time.localeCompare(b.time)})}
 function resvFor(cid,date){var o=[];Object.keys(S.reservations).forEach(function(k){var doc=S.reservations[k]||{};Object.keys(doc.items||{}).forEach(function(x){var it=doc.items[x];if(it.classId===cid&&it.date===date)o.push({id:k+'/'+x,memberId:doc.memberId,classId:cid,date:date})})});return o}
 function upcoming(limit){var out=[],t=TODAY(),n=nowHM();for(var i=0;i<7&&out.length<limit;i++){var date=addDays(t,i);classesOn(date).forEach(function(c){if(i===0&&c.time<=n)return;out.push(Object.assign({date:date},c))})}return out.slice(0,limit)}
@@ -454,11 +482,11 @@ var SCORING=[['none','No scoring'],['time','Time'],['amrap','Rounds + reps'],['r
 var DEFSCORE={warmup:'none',skill:'note',strength:'load',metcon:'time',accessory:'load',cooldown:'none',other:'none'};
 var LOGWORD={time:'time',amrap:'rounds',reps:'reps',load:'weight',note:'notes'};
 function inferType(label){var l=String(label||'').toLowerCase();if(/warm/.test(l))return 'warmup';if(/cool/.test(l))return 'cooldown';if(/skill|gymnastic|technique/.test(l))return 'skill';if(/strength|squat|deadlift|press|clean|snatch|lift/.test(l))return 'strength';if(/accessor|core/.test(l))return 'accessory';if(/wod|metcon|engine|conditioning|amrap|emom|hyrox|race|for time/.test(l))return 'metcon';return 'other'}
-function blockInfo(w,b,i){var type=b.type||inferType(b.label);return {id:b.id||('i'+i),type:type,scoring:b.scoring||DEFSCORE[type]||'none',label:b.label||'Workout',text:b.text||'',sets:Number(b.sets)||0,repsT:b.repsT||'',tempo:b.tempo||'',rest:b.rest||'',demo:b.demo||''}}
+function blockInfo(w,b,i){var type=b.type||inferType(b.label);return {id:b.id||('i'+i),type:type,scoring:b.scoring||DEFSCORE[type]||'none',label:b.label||'Workout',text:b.text||'',sets:Number(b.sets)||0,repsT:b.repsT||'',tempo:b.tempo||'',rest:b.rest||'',demo:b.demo||'',intensity:b.intensity||'',notes:b.notes||''}}
 function collFor(type){return type==='metcon'?'scores':'logs'}
 function allEntries(coll){var o=[];Object.keys(S[coll]||{}).forEach(function(k){var doc=S[coll][k]||{};Object.keys(doc.entries||{}).forEach(function(id){o.push(Object.assign({},doc.entries[id],{id:id,docId:k,memberId:doc.memberId,coll:coll}))})});return o}
 function entriesFor(date,bid){return allEntries('scores').concat(allEntries('logs')).filter(function(e){return e.date===date&&e.blockId===bid})}
-async function addEntry(who,e){var coll=collFor(e.type),k=ownerKey(who);var cur=S[coll][k]||{memberId:who,entries:{}};var cut=addDays(TODAY(),-180),ent={};Object.keys(cur.entries||{}).forEach(function(x){if(cur.entries[x].date>=cut)ent[x]=cur.entries[x]});ent[e.date+'_'+e.blockId]=e;await put(coll,k,{memberId:who,entries:ent})}
+async function addEntry(who,e){var coll=collFor(e.type),k=ownerKey(who);var cur=S[coll][k]||{memberId:who,entries:{}};var cut=addDays(TODAY(),-365),ent={};Object.keys(cur.entries||{}).forEach(function(x){if(cur.entries[x].date>=cut)ent[x]=cur.entries[x]});ent[e.date+'_'+e.blockId]=e;await put(coll,k,{memberId:who,entries:ent})}
 async function delEntry(coll,k,id){var cur=S[coll][k];if(!cur)return;var ent=Object.assign({},cur.entries);delete ent[id];await put(coll,k,{memberId:cur.memberId,entries:ent})}
 function demoOk(u){return /^https:\/\/[^\s"'<>]+$/i.test(u||'')}
 function draftFor(key,bi){var dr=ui.drafts[key]||(ui.drafts[key]={unit:ui.unit,note:'',t:'',r:'',x:'',sets:[]});var n=bi.sets||3;while(dr.sets.length<n)dr.sets.push({l:'',r:'',done:false});return dr}
@@ -538,7 +566,7 @@ function viewToday(){
     if(fM<0)h+=tH;
     bl.forEach(function(b,i){
       if(i===fM)h+=tH;
-      h+='<div class="blk"><h4>'+esc(b.label)+'</h4><pre>'+esc(b.text)+'</pre></div>';
+      h+='<div class="blk"><h4>'+esc(b.label)+(b.intensity?' <span class="pill">'+esc(b.intensity)+'</span>':'')+'</h4><pre>'+esc(b.text)+'</pre>'+(b.notes?'<p class="coachnote">'+esc(b.notes)+'</p>':'')+'</div>';
       if(i===lM)h+=sH});
     if(fM<0)h+=sH;
   }else{
@@ -556,11 +584,13 @@ var CHK='<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="
 function setCard(d,bi,mine){
   var key=d+'|'+bi.id+'|'+(ui.who||''),dr=draftFor(key,bi),lg=mine[0],sc=bi.scoring;
   var rx=(bi.sets&&bi.repsT)?bi.sets+' X '+bi.repsT:(bi.sets?bi.sets+' SETS':(bi.repsT?bi.repsT+' REPS':''));
+  if(bi.intensity)rx=(rx?rx+' · ':'')+bi.intensity;
   var meta=[bi.tempo?'Tempo: '+bi.tempo:'',bi.rest?'Rest: '+bi.rest:''].filter(Boolean).join(' | ');
   var h='<section class="scard"><h4 class="sc-title">'+esc(bi.label)+'</h4>'+(bi.text?'<div class="sc-sub">'+esc(bi.text)+'</div>':'');
   if(demoOk(bi.demo))h+='<a class="sc-demo" href="'+esc(bi.demo)+'" target="_blank" rel="noopener noreferrer">Watch demo</a>';
   if(rx)h+='<div class="sc-rx">'+esc(rx)+'</div>';
   if(meta)h+='<div class="sc-meta">'+esc(meta)+'</div>';
+  if(bi.notes)h+='<div class="sc-coach">'+esc(bi.notes)+'</div>';
   var fk=function(f,i){return ' data-dk="'+esc(key)+'" data-f="'+f+'"'+(i==null?'':' data-i="'+i+'"')+' data-fk="'+esc(key)+f+(i==null?'':i)+'"'};
   if(lg){
     if(lg.sets&&lg.sets.length){lg.sets.forEach(function(x,i){
@@ -581,9 +611,28 @@ function setCard(d,bi,mine){
   }
   return h+'</section>';
 }
+function programHay(date,w){
+  var parts=[date,fmtDate(date,{weekday:'long',year:'numeric',month:'long',day:'numeric'}),fmtDate(date,{weekday:'short',year:'numeric',month:'short',day:'numeric'}),w.title||'',w.track||'',w.briefing||'',w.scaling||''];
+  (w.blocks||[]).forEach(function(b){parts.push(b.label||'',b.text||'',b.notes||'',b.intensity||'')});
+  return parts.join(' \n ').toLowerCase();
+}
+function programResults(){
+  var q=(ui.pq||'').toLowerCase().replace(/,/g,' ').split(/\s+/).filter(Boolean);
+  var hits=Object.keys(S.workouts).sort().reverse().filter(function(k){var w=S.workouts[k];var h=programHay(k,w);return q.every(function(t){return h.indexOf(t)>=0})});
+  var h='<p class="note" style="margin:0 0 10px">'+hits.length+' day'+(hits.length===1?'':'s')+' match'+(hits.length===1?'es':'')+(hits.length>40?' (showing the newest 40)':'')+'</p>';
+  if(!hits.length)return h+'<div class="empty"><b>No program found</b>Try fewer words, or a movement name like squat or row.</div>';
+  return h+'<ul class="list">'+hits.slice(0,40).map(function(k){
+    var w=S.workouts[k],snip='';
+    (w.blocks||[]).some(function(b){var bh=((b.label||'')+' '+(b.text||'')+' '+(b.notes||'')+' '+(b.intensity||'')).toLowerCase();if(q.some(function(t){return bh.indexOf(t)>=0})){snip=(b.label||'')+': '+String(b.text||b.notes||'').replace(/\s+/g,' ').slice(0,110);return true}return false});
+    if(!snip)snip=String(w.briefing||'').replace(/\s+/g,' ').slice(0,110);
+    return '<li><button class="hit" data-act="wod-open" data-d="'+esc(k)+'"><b>'+esc(fmtDate(k,{weekday:'short',month:'short',day:'numeric',year:'numeric'}))+'</b> · '+esc(w.title||'Workout')+(w.track?' <span class="pill mute">'+esc(w.track)+'</span>':'')+(snip?'<span class="sub">'+esc(snip)+'</span>':'')+'</button></li>'}).join('')+'</ul>';
+}
 function viewWorkout(){
   var t=TODAY(),d=ui.wodDate||t,w=S.workouts[d];
   var h='<div class="sec-row"><h2 class="sec">Workout</h2>'+dateNavHtml(d,t)+'</div>';
+  h+='<div class="field" style="margin:0 0 8px"><input id="pq" data-fk="pq" type="search" value="'+esc(ui.pq||'')+'" placeholder="Search programs (back squat, Fran, RPE 8)" autocomplete="off" aria-label="Search programs"></div>'
+    +'<div class="field" style="margin:0 0 14px"><label for="wod-jump">Go to a date</label><input id="wod-jump" type="date" value="'+esc(d)+'"></div>';
+  if((ui.pq||'').trim())return h+programResults();
   if(!w)return h+'<div class="empty"><b>Nothing posted</b>'+(env.coach?'Post the workout so members can log their scores.<br><button class="btn accent" data-act="wod-edit">Post workout</button>':'The coaches have not posted a workout for this day yet.')+'</div>';
   var titleH='<div><h3 class="wk-title">'+esc(w.title||'Workout of the day')+'</h3><div style="margin-top:8px"><span class="pill '+(w.track==='Hyrox'?'hyrox':'')+'">'+esc(w.track||'')+'</span></div></div>';
   var scaleH=w.scaling?'<section class="blkcard"><div class="blkhead"><h4>Scaling</h4></div><pre>'+esc(w.scaling)+'</pre></section>':'';
@@ -597,10 +646,10 @@ function viewWorkout(){
   (w.blocks||[]).forEach(function(b,i){
     var bi=blockInfo(w,b,i),es=entriesFor(d,bi.id),mine=ui.who?es.filter(function(e){return e.memberId===ui.who}):[];
     if(i===firstM)h+=titleH;
-    if(bi.scoring!=='none'&&bi.type!=='metcon'&&staff()&&!ui.who){h+='<section class="blkcard"><div class="blkhead"><h4>'+esc(bi.label)+'</h4></div><pre>'+esc(bi.text)+'</pre></section>';return}
+    if(bi.scoring!=='none'&&bi.type!=='metcon'&&staff()&&!ui.who){h+='<section class="blkcard"><div class="blkhead"><h4>'+esc(bi.label)+'</h4>'+(bi.intensity?'<span class="pill">'+esc(bi.intensity)+'</span>':'')+'</div><pre>'+esc(bi.text)+'</pre>'+(bi.notes?'<p class="coachnote">'+esc(bi.notes)+'</p>':'')+'</section>';return}
     if(bi.scoring!=='none'&&bi.type!=='metcon'){h+=setCard(d,bi,mine);return}
     var tl=BTYPES.filter(function(x){return x[0]===bi.type})[0];
-    h+='<section class="blkcard"><div class="blkhead"><h4>'+esc(bi.label)+'</h4>'+((tl&&tl[1].toLowerCase()!==bi.label.toLowerCase())?'<span class="pill mute">'+esc(tl[1])+'</span>':'')+'</div><pre>'+esc(bi.text)+'</pre>';
+    h+='<section class="blkcard"><div class="blkhead"><h4>'+esc(bi.label)+'</h4>'+((tl&&tl[1].toLowerCase()!==bi.label.toLowerCase())?'<span class="pill mute">'+esc(tl[1])+'</span>':'')+(bi.intensity?'<span class="pill">'+esc(bi.intensity)+'</span>':'')+'</div><pre>'+esc(bi.text)+'</pre>'+(bi.notes?'<p class="coachnote">'+esc(bi.notes)+'</p>':'');
     if(bi.scoring!=='none'){
       if(mine.length)h+='<ul class="mylogs">'+mine.map(function(e){return entryLine(e,false)}).join('')+'</ul>';
       h+='<div class="acts-row" style="margin:0">'+((staff()&&!ui.who)?'':mine.length?'<span class="pill ok">Logged</span>':'<button class="btn sm accent" data-act="score-log" data-date="'+d+'" data-bid="'+esc(bi.id)+'">Log '+LOGWORD[bi.scoring]+'</button>')+((bi.type==='metcon'&&bi.scoring!=='note')?'<button class="btn sm ghost" data-act="goto-board" data-date="'+d+'" data-bid="'+esc(bi.id)+'">Leaderboard ('+rankEntries(es).length+')</button>':'')+'</div>';
@@ -644,7 +693,41 @@ function viewClasses(){
   return h;
 }
 
+var GENERIC=/^(warm-?up|skill|strength|metcon|accessory|cooldown|workout|other|conditioning)$/i;
+function exName(e){var l=(e.label||'').trim(),ex=String(e.ex||'').split('\n')[0].trim();if((!l||GENERIC.test(l))&&ex)return ex.slice(0,70);return l||ex||'Workout'}
+function logHeaviest(e){if(e.scoring!=='load')return null;var best=null;if(e.sets&&e.sets.length)e.sets.forEach(function(x){if(!best||x.v>best.v)best={v:x.v,e:x.e,r:x.r}});else if(e.value!=null)best={v:e.value,e:e.entered,r:e.reps};return best}
+function logSets(e){
+  if(e.sets&&e.sets.length){if(e.scoring==='load')return e.sets.map(function(x){return fmtVal('load',x.v,{entered:x.e,enteredUnit:e.unit})+' × '+x.r}).join('  ·  ');return e.sets.map(function(x){return x.r}).join(' / ')+' reps'}
+  return fmtScore(e);
+}
+function viewLog(){
+  if(!ui.who)return staff()?linkSelfHint():'<div class="empty"><b>Who are you?</b>Choose your name at the top to see your training log.</div>';
+  var rows=allEntries('scores').concat(allEntries('logs')).filter(function(e){return e.memberId===ui.who});
+  var h='<div class="sec-row"><h2 class="sec">Training log</h2></div><div class="seg" style="max-width:180px" role="group" aria-label="Weight unit"><button data-act="unit" data-u="kg" aria-pressed="'+(ui.unit==='kg')+'">kg</button><button data-act="unit" data-u="lb" aria-pressed="'+(ui.unit==='lb')+'">lb</button></div>';
+  h+='<div class="field" style="margin:12px 0 8px"><input id="lq" data-fk="lq" type="search" value="'+esc(ui.lq||'')+'" placeholder="Search your log (back squat, clean, Fran)" autocomplete="off" aria-label="Search your training log"></div>';
+  var types=[['all','All'],['strength','Strength'],['accessory','Accessory'],['skill','Skill'],['metcon','Metcon']];
+  h+='<div class="chips">'+types.map(function(x){return '<button class="chip" data-act="log-type" data-t="'+x[0]+'" aria-pressed="'+((ui.lt||'all')===x[0])+'">'+x[1]+'</button>'}).join('')+'</div>';
+  var q=(ui.lq||'').toLowerCase().replace(/,/g,' ').split(/\s+/).filter(Boolean),lt=ui.lt||'all';
+  rows=rows.filter(function(e){
+    if(lt!=='all'&&e.type!==lt)return false;
+    var hay=[exName(e),e.label||'',e.ex||'',e.wod||'',e.note||'',e.date,fmtDate(e.date,{month:'long',day:'numeric',year:'numeric'})].join(' ').toLowerCase();
+    return q.every(function(t){return hay.indexOf(t)>=0});
+  }).sort(function(a,b){return b.date.localeCompare(a.date)});
+  if(!rows.length)return h+'<div class="empty"><b>'+((ui.lq||lt!=='all')?'Nothing matches':'Nothing logged yet')+'</b>'+((ui.lq||lt!=='all')?'Try different words or another filter.':'Log a block on the Workout tab and it shows up here, with every set and weight.')+'</div>';
+  var top=null;rows.forEach(function(e){var b=logHeaviest(e);if(b&&(!top||b.v>top.b.v))top={b:b,e:e}});
+  if(top&&(ui.lq||lt!=='all'))h+='<p class="note" style="margin:0 0 6px"><b>Heaviest in these results:</b> '+esc(fmtVal('load',top.b.v,{entered:top.b.e,enteredUnit:top.e.unit}))+(top.b.r?' × '+esc(top.b.r):'')+' · '+esc(fmtShort(top.e.date))+'</p>';
+  var max=ui.lmax||60;
+  h+='<ul class="list">'+rows.slice(0,max).map(function(e){
+    var nm=exName(e),sub=[e.label&&e.label!==nm?e.label:'',e.wod||''].filter(Boolean).join(' · ');
+    return '<li class="lrow"><div class="lr-top"><b>'+esc(nm)+'</b><span class="sub" style="display:inline">'+esc(fmtDate(e.date,{weekday:'short',month:'short',day:'numeric',year:'numeric'}))+'</span></div>'+(sub?'<div class="sub">'+esc(sub)+'</div>':'')+'<div class="lr-sets">'+esc(logSets(e))+(e.division?' · '+esc(e.division):'')+'</div>'+(e.note&&e.scoring!=='note'?'<div class="sub" style="white-space:pre-wrap">'+esc(e.note)+'</div>':'')+(e.scoring==='note'&&e.note?'<div class="sub" style="white-space:pre-wrap">'+esc(e.note)+'</div>':'')+'</li>'}).join('')+'</ul>';
+  if(rows.length>max)h+='<div class="acts-row"><button class="btn ghost" data-act="log-more">Show more ('+(rows.length-max)+' older)</button></div>';
+  return h+'<p class="note">Your log keeps the last 12 months. PRs are on the other tab.</p>';
+}
 function viewPrs(){
+  var seg='<div class="seg" style="margin-bottom:14px" role="group" aria-label="Records or training log">'+[['prs','PRs'],['log','Training log']].map(function(x){return '<button data-act="pr-tab" data-v="'+x[0]+'" aria-pressed="'+((ui.prTab||'prs')===x[0])+'">'+x[1]+'</button>'}).join('')+'</div>';
+  return seg+((ui.prTab||'prs')==='log'?viewLog():viewPrsMain());
+}
+function viewPrsMain(){
   var h='<div class="sec-row"><h2 class="sec">Personal records</h2><button class="btn sm accent" data-act="pr-log">Log a PR</button></div><div class="seg" style="max-width:180px" role="group" aria-label="Weight unit"><button data-act="unit" data-u="kg" aria-pressed="'+(ui.unit==='kg')+'">kg</button><button data-act="unit" data-u="lb" aria-pressed="'+(ui.unit==='lb')+'">lb</button></div>';
   if(env.canWrite===false)h+='<p class="note" style="margin-bottom:12px">You have view-only access. Ask a coach for contributor access to log PRs.</p>';
   if(env.coach&&!staff())h+='<div class="seg" role="group" aria-label="PR view">'+[['mine','My PRs'],['board','Leaderboard'],['recent','Recent']].map(function(x){return '<button data-act="pr-view" data-v="'+x[0]+'" aria-pressed="'+(ui.prView===x[0])+'">'+x[1]+'</button>'}).join('')+'</div>';
@@ -669,27 +752,56 @@ function viewPrs(){
   return h+'<ul class="list">'+rec.map(function(p){return '<li class="feed"><span><span class="nm">'+esc(nameOf(p.memberId))+'</span> hit <b class="mono">'+esc(fmtVal(p.kind,p.value,p))+'</b> on '+esc(p.movement)+'</span><span class="sub">'+esc(fmtDate(p.date))+(p.note?' · '+esc(p.note):'')+'</span></li>'}).join('')+'</ul>';
 }
 
+function dueSearchOk(i){
+  var q=(ui.dq||'').toLowerCase().replace(/,/g,' ').split(/\s+/).filter(Boolean);if(!q.length)return true;
+  var hay=[i.m.name,i.m.plan||'',i.d.nextDue,fmtDate(i.d.nextDue,{weekday:'long',year:'numeric',month:'long',day:'numeric'}),fmtDate(i.d.nextDue,{weekday:'short',year:'numeric',month:'short',day:'numeric'})].join(' ').toLowerCase();
+  return q.every(function(t){return hay.indexOf(t)>=0});
+}
+function dueRow(i){
+  var cls={overdue:'bad',soon:'warn',ok:'ok',frozen:'mute'}[i.st],bal=Number(i.d.balance)||0;
+  return '<li class="drow st-'+i.st+'"><button class="drow-main" data-act="dues-member" data-id="'+esc(i.id)+'"><span class="nm">'+esc(i.m.name)+'</span><span class="sub">'+esc(i.m.plan||'')+' · '+money(i.d.fee)+(bal>0?' · balance '+money(bal):'')+' · due '+esc(fmtShort(i.d.nextDue))+'</span></button><span class="pill '+cls+'">'+esc(statusLabel(i))+'</span><div class="drow-actions">'
+    +((i.st==='overdue'||i.st==='soon')?'<button class="btn sm ghost" data-act="dues-remind" data-id="'+esc(i.id)+'">Remind</button>':'')
+    +(i.d.hold?'<button class="btn sm accent" data-act="dues-resume" data-id="'+esc(i.id)+'">Resume</button>':(i.st!=='frozen'?'<button class="btn sm '+(i.st==='ok'?'ghost':'accent')+'" data-act="dues-paid" data-id="'+esc(i.id)+'">Record payment</button>':''))+'</div></li>';
+}
+function duesCal(rows){
+  var y=ui.calY,m=ui.calM,by={};rows.forEach(function(i){(by[i.d.nextDue]=by[i.d.nextDue]||[]).push(i)});
+  var first=new Date(y,m,1).getDay(),dim=new Date(y,m+1,0).getDate(),t=TODAY();
+  var h='<div class="sec-row" style="margin:6px 0"><h2 class="sec" style="font-size:18px">'+esc(new Date(y,m,1).toLocaleDateString('en-US',{month:'long',year:'numeric'}))+'</h2><span style="display:flex;gap:6px"><button class="btn sm ghost" data-act="dues-cal" data-n="-1" aria-label="Previous month">‹</button><button class="btn sm ghost" data-act="dues-cal" data-n="0">Today</button><button class="btn sm ghost" data-act="dues-cal" data-n="1" aria-label="Next month">›</button></span></div>';
+  h+='<div class="calgrid">'+['S','M','T','W','T','F','S'].map(function(x){return '<div class="dow">'+x+'</div>'}).join('');
+  for(var k=0;k<first;k++)h+='<div></div>';
+  for(var d=1;d<=dim;d++){
+    var iso=y+'-'+String(m+1).padStart(2,'0')+'-'+String(d).padStart(2,'0'),l=by[iso]||[];
+    var st=l.length?(l.every(function(x){return x.st==='frozen'})?'mute':iso<t?'bad':diffDays(iso,t)<=((S.settings.gym&&Number(S.settings.gym.leadDays))||3)?'warn':'ok'):'';
+    h+='<button class="calday'+(iso===t?' today':'')+(iso===ui.calSel?' sel':'')+'" data-act="dues-day" data-d="'+iso+'" aria-label="'+esc(fmtDate(iso))+(l.length?', '+l.length+' due':'')+'" aria-pressed="'+(iso===ui.calSel)+'">'+d+(l.length?'<i class="cnt '+st+'">'+l.length+'</i>':'')+'</button>';
+  }
+  h+='</div><div class="sec-row" style="margin:14px 0 6px"><h2 class="sec" style="font-size:18px">'+esc(fmtDate(ui.calSel,{weekday:'long',month:'long',day:'numeric'}))+'</h2></div>';
+  var dl=by[ui.calSel]||[];
+  return h+(dl.length?'<ul class="list">'+dl.map(dueRow).join('')+'</ul>':'<div class="empty">No memberships due on this date.</div>');
+}
 function viewDues(){
   if(!env.coach)return viewMyDues();
   var c=duesCounts(),all=duesAll();
+  if(!ui.calY){var n=new Date();ui.calY=n.getFullYear();ui.calM=n.getMonth();ui.calSel=TODAY()}
   var h='<div class="sec-row"><h2 class="sec">Monthly dues</h2><button class="btn sm accent" data-act="dues-add">Add member</button></div>';
   h+='<div class="stats"><div class="stat bad"><span>Overdue</span><b>'+c.overdue+'</b><small>'+money(c.overdueAmt)+'</small></div><div class="stat"><span>Due soon</span><b>'+c.soon+'</b><small>next '+((S.settings.gym&&S.settings.gym.leadDays)||3)+' days</small></div><div class="stat"><span>Collected</span><b>'+money(c.collected)+'</b><small>this month</small></div></div>';
+  h+='<div class="field" style="margin-bottom:10px"><input id="dq" data-fk="dq" type="search" value="'+esc(ui.dq||'')+'" placeholder="Search name or date (Maria, Dec 15, 2026-12)" autocomplete="off" aria-label="Search members"></div>';
+  h+='<div class="seg" style="max-width:240px;margin-bottom:12px" role="group" aria-label="Dues view"><button data-act="dues-view" data-v="list" aria-pressed="'+(ui.dview!=='cal')+'">List</button><button data-act="dues-view" data-v="cal" aria-pressed="'+(ui.dview==='cal')+'">Calendar</button></div>';
+  var found=all.filter(dueSearchOk);
+  if(ui.dq)h+='<p class="note" style="margin:0 0 10px">'+found.length+' match'+(found.length===1?'':'es')+'</p>';
+  if(!all.length)return h+'<div class="empty"><b>No members yet</b>Add your first member with their monthly fee and next due date, or restore a backup.<br><button class="btn accent" data-act="dues-add">Add member</button> <button class="btn ghost" data-act="dues-restore">Restore backup</button></div>';
+  var tools='<div class="acts-row" style="margin-top:20px"><button class="btn sm ghost" data-act="dues-backup">Back up</button><button class="btn sm ghost" data-act="dues-restore">Restore backup</button></div><p class="note">Back up saves every member and their dues to a file. Restore also reads backup files from the old Membership Reminders app.</p>';
+  if(ui.dview==='cal')return h+duesCal(found)+tools;
   var f=ui.filter;
-  var fl=[['all','All',all.length],['overdue','Overdue',c.overdue],['soon','Due soon',c.soon],['ok','Paid up',c.ok],['frozen','Frozen',c.frozen]];
+  var fl=[['all','All',all.length],['overdue','Overdue',c.overdue],['soon','Due soon',c.soon],['ok','Paid up',c.ok],['frozen','Frozen / hold',c.frozen]];
   h+='<div class="chips">'+fl.map(function(x){return '<button class="chip" data-act="dues-filter" data-f="'+x[0]+'" aria-pressed="'+(f===x[0])+'">'+x[1]+' '+x[2]+'</button>'}).join('')+'</div>';
   if(c.overdue+c.soon>0)h+='<div class="acts-row" style="margin:0 0 12px"><button class="btn sm ghost" data-act="dues-queue">Reminders to send ('+(c.overdue+c.soon)+')</button></div>';
   var order={overdue:0,soon:1,ok:2,frozen:3};
-  var rows=all.filter(function(i){return f==='all'||i.st===f}).sort(function(a,b){return order[a.st]-order[b.st]||a.days-b.days});
-  if(!all.length)return h+'<div class="empty"><b>No members yet</b>Add your first member with their monthly fee and next due date.<br><button class="btn accent" data-act="dues-add">Add member</button></div>';
-  if(!rows.length)return h+'<div class="empty">Nobody in this group.</div>';
-  return h+'<ul class="list">'+rows.map(function(i){
-    var cls={overdue:'bad',soon:'warn',ok:'ok',frozen:'mute'}[i.st];
-    return '<li class="drow st-'+i.st+'"><button class="drow-main" data-act="dues-member" data-id="'+esc(i.id)+'"><span class="nm">'+esc(i.m.name)+'</span><span class="sub">'+esc(i.m.plan||'')+' · '+money(i.d.fee)+'</span></button><span class="pill '+cls+'">'+esc(statusLabel(i))+'</span><div class="drow-actions">'
-      +((i.st==='overdue'||i.st==='soon')?'<button class="btn sm ghost" data-act="dues-remind" data-id="'+esc(i.id)+'">Remind</button>':'')
-      +(i.st!=='frozen'?'<button class="btn sm '+(i.st==='ok'?'ghost':'accent')+'" data-act="dues-paid" data-id="'+esc(i.id)+'">Record payment</button>':'')+'</div></li>'}).join('')+'</ul>';
+  var rows=found.filter(function(i){return f==='all'||i.st===f}).sort(function(a,b){return order[a.st]-order[b.st]||a.days-b.days});
+  if(!rows.length)return h+'<div class="empty">Nobody in this group.</div>'+tools;
+  return h+'<ul class="list">'+rows.map(dueRow).join('')+'</ul>'+tools;
 }
 
-function mirrorFor(mid){var m=S.members[mid],d=S.dues[mid],g=S.settings.gym||{};return {memberId:mid,plan:m.plan||'',active:!!m.active,fee:d.fee,nextDue:d.nextDue,payments:(d.payments||[]).slice(0,6).map(function(p){return {date:p.date,amount:p.amount,method:p.method||'',months:p.months||1}}),payNote:g.payNote||'',leadDays:Number(g.leadDays)||3}}
+function mirrorFor(mid){var m=S.members[mid],d=S.dues[mid],g=S.settings.gym||{};return {memberId:mid,plan:m.plan||'',active:!!m.active&&!d.hold,balance:Number(d.balance)||0,fee:d.fee,nextDue:d.nextDue,payments:(d.payments||[]).slice(0,6).map(function(p){return {date:p.date,amount:p.amount,method:p.method||'',months:p.months||1}}),payNote:g.payNote||'',leadDays:Number(g.leadDays)||3}}
 function stable(o){if(Array.isArray(o))return '['+o.map(stable).join(',')+']';if(o&&typeof o==='object')return '{'+Object.keys(o).sort().map(function(k){return JSON.stringify(k)+':'+stable(o[k])}).join(',')+'}';return JSON.stringify(o)}
 var syncing=false;
 async function syncMirrors(){
@@ -706,7 +818,7 @@ function viewMyDues(){
   var st=!d.active?'frozen':days<0?'overdue':days<=lead?'soon':'ok';
   var label=st==='frozen'?'Membership frozen':st==='overdue'?plural(-days,'day')+' overdue':st==='soon'?(days===0?'Due today':'Due in '+plural(days,'day')):'Paid up';
   var cls={overdue:'bad',soon:'warn',ok:'ok',frozen:'mute'}[st];
-  h+='<div class="card stack"><div><span class="pill '+cls+'">'+esc(label)+'</span></div><div class="stats" style="margin:0"><div class="stat"><span>Monthly fee</span><b>'+money(d.fee)+'</b></div><div class="stat" style="grid-column:span 2"><span>Next due date</span><b>'+esc(fmtDate(d.nextDue,{weekday:'short',month:'short',day:'numeric'}))+'</b></div></div><div class="sub">'+esc(d.plan||'')+'</div>'+(d.payNote?'<p class="note">'+esc(d.payNote)+'</p>':'')+'</div>';
+  h+='<div class="card stack"><div><span class="pill '+cls+'">'+esc(label)+'</span></div><div class="stats" style="margin:0"><div class="stat"><span>Monthly fee</span><b>'+money(d.fee)+'</b></div><div class="stat" style="grid-column:span 2"><span>Next due date</span><b>'+esc(fmtDate(d.nextDue,{weekday:'short',month:'short',day:'numeric'}))+'</b></div></div><div class="sub">'+esc(d.plan||'')+'</div>'+(d.balance>0?'<p class="note"><b>Balance: '+money(d.balance)+'</b></p>':'')+(d.payNote?'<p class="note">'+esc(d.payNote)+'</p>':'')+'</div>';
   h+='<div class="sec-row"><h2 class="sec" style="font-size:18px">Payment history</h2></div>';
   h+=(d.payments&&d.payments.length)?'<ul class="hist">'+d.payments.map(function(p){return '<li><span><b class="mono">'+money(p.amount)+'</b><span class="sub">'+esc(fmtDate(p.date))+' \u00B7 '+esc(p.method||'')+(p.months>1?' \u00B7 '+p.months+' months':'')+'</span></span><span></span></li>'}).join('')+'</ul>':'<div class="empty">No payments recorded yet.</div>';
   return h+'<p class="note" style="margin-top:14px">Dues are managed by the coaches. This page is read-only. To pay or ask about your membership, talk to a coach.</p>';
@@ -729,7 +841,7 @@ var F=function(label,id,ctl,hint){return '<div class="field"><label for="'+id+'"
 var V=function(id){var e=$(id);return e?e.value:''};
 var opts=function(list,sel){return list.map(function(o){var v=Array.isArray(o)?o[0]:o,l=Array.isArray(o)?o[1]:o;return '<option value="'+esc(v)+'"'+(String(v)===String(sel)?' selected':'')+'>'+esc(l)+'</option>'}).join('')};
 
-function blockEdit(b){var ty=b.type||inferType(b.label),sc=b.scoring||DEFSCORE[ty]||'none';return '<div class="blkedit" data-bid="'+esc(b.id||rid('b_'))+'"><div class="blkedit-head"><input class="blk-label" aria-label="Block name" placeholder="Block name, like Strength" value="'+esc(b.label)+'"><button class="btn sm ghost" type="button" data-act="blk-rm">Remove</button></div><div class="two"><div><label>Type</label><select class="blk-type" aria-label="Block type">'+opts(BTYPES,ty)+'</select></div><div><label>Members log</label><select class="blk-score" aria-label="What members log">'+opts(SCORING,sc)+'</select></div></div><div class="blk-rx"'+((sc==='load'||sc==='reps')?'':' hidden')+'><div class="two"><div><label>Sets</label><input class="blk-sets" type="number" inputmode="numeric" min="1" max="12" value="'+esc(b.sets||'')+'" placeholder="5"></div><div><label>Rep target</label><input class="blk-repst" value="'+esc(b.repsT||'')+'" placeholder="3-5"></div></div><div class="two" style="margin-top:8px"><div><label>Tempo</label><input class="blk-tempo" value="'+esc(b.tempo||'')+'" placeholder="20X1"></div><div><label>Rest</label><input class="blk-rest" value="'+esc(b.rest||'')+'" placeholder="3 MIN"></div></div><label style="margin-top:8px">Demo video link (optional)</label><input class="blk-demo" value="'+esc(b.demo||'')+'" placeholder="https://..."></div><textarea class="blk-text" rows="4" aria-label="Block details" placeholder="Movements, reps, loads, time cap">'+esc(b.text)+'</textarea></div>'}
+function blockEdit(b){var ty=b.type||inferType(b.label),sc=b.scoring||DEFSCORE[ty]||'none';return '<div class="blkedit" data-bid="'+esc(b.id||rid('b_'))+'"><div class="blkedit-head"><button class="drag" type="button" data-drag="1" aria-label="Drag to reorder" title="Drag to reorder">⠿</button><input class="blk-label" aria-label="Block name" placeholder="Block name, like Strength" value="'+esc(b.label)+'"><button class="btn sm ghost mv" type="button" data-act="blk-up" aria-label="Move block up">↑</button><button class="btn sm ghost mv" type="button" data-act="blk-down" aria-label="Move block down">↓</button><button class="btn sm ghost" type="button" data-act="blk-rm">Remove</button></div><div class="two"><div><label>Type</label><select class="blk-type" aria-label="Block type">'+opts(BTYPES,ty)+'</select></div><div><label>Members log</label><select class="blk-score" aria-label="What members log">'+opts(SCORING,sc)+'</select></div></div><div class="blk-rx"'+((sc==='load'||sc==='reps')?'':' hidden')+'><div class="two"><div><label>Sets</label><input class="blk-sets" type="number" inputmode="numeric" min="1" max="12" value="'+esc(b.sets||'')+'" placeholder="5"></div><div><label>Rep target</label><input class="blk-repst" value="'+esc(b.repsT||'')+'" placeholder="3-5"></div></div><div class="two" style="margin-top:8px"><div><label>Tempo</label><input class="blk-tempo" value="'+esc(b.tempo||'')+'" placeholder="20X1"></div><div><label>Rest</label><input class="blk-rest" value="'+esc(b.rest||'')+'" placeholder="3 MIN"></div></div><label style="margin-top:8px">Demo video link (optional)</label><input class="blk-demo" value="'+esc(b.demo||'')+'" placeholder="https://..."></div><div><label>Intensity (% or RPE)</label><input class="blk-int" maxlength="24" value="'+esc(b.intensity||'')+'" placeholder="75% or RPE 8" aria-label="Intensity, percent or RPE"></div><textarea class="blk-text" rows="4" aria-label="Block details" placeholder="Movements, reps, loads, time cap">'+esc(b.text)+'</textarea><div><label>Notes for members</label><textarea class="blk-notes" rows="2" aria-label="Notes for members" placeholder="Cues, focus, what to watch for">'+esc(b.notes||'')+'</textarea></div></div>'}
 function openWorkoutEditor(date){
   var ex=S.workouts[date];var w=ex?clone(ex):{title:'',track:'CrossFit',briefing:'',scaling:'',blocks:[{label:'Warm-up',type:'warmup',text:''},{label:'Skill',type:'skill',text:''},{label:'Strength',type:'strength',text:''},{label:'Metcon',type:'metcon',text:''},{label:'Cooldown',type:'cooldown',text:''}]};
   var p=sheet('<h3>'+(ex?'Edit':'Post')+' workout</h3><p class="muted" style="margin:-8px 0 14px">'+esc(fmtDate(date,{weekday:'long',month:'long',day:'numeric'}))+'</p>'
@@ -804,35 +916,77 @@ function openPrDetail(mid,mv){
   sheet('<h3>'+esc(mv)+'</h3><p class="muted" style="margin:-8px 0 8px">'+esc(nameOf(mid))+' · best '+esc(fmtVal(b.kind,b.best.value,b.best))+'</p><ul class="hist">'+b.list.slice().reverse().map(function(p){return '<li><span><b class="mono">'+esc(fmtVal(p.kind,p.value,p))+'</b><span class="sub">'+esc(fmtDate(p.date))+(p.note?' · '+esc(p.note):'')+'</span></span>'+((can&&(env.coach||p.docId===env.uid))?'<button class="btn sm danger" data-act="pr-del" data-id="'+esc(p.id)+'" data-doc="'+esc(p.docId)+'">Delete</button>':'')+'</li>'}).join('')+'</ul><div class="acts-row" style="margin-top:14px"><button class="btn ghost" data-act="close">Close</button></div>');
 }
 function openMember(id){
-  var i=id?dueInfo(id):null;var m=i?i.m:{name:'',plan:'',active:true};var d=i?i.d:{fee:'',nextDue:addMonths(TODAY(),1),phone:'',payments:[]};
+  var i=id?dueInfo(id):null;var m=i?i.m:{name:'',plan:'',active:true};var d=i?i.d:{fee:'',nextDue:addMonths(TODAY(),1),phone:'',payments:[],balance:0,cycle:1};
   var hist=(d.payments||[]).length?'<div class="sec-row" style="margin:20px 0 6px"><h2 class="sec" style="font-size:18px">Payments</h2></div><ul class="hist">'+d.payments.map(function(p){return '<li><span><b class="mono">'+money(p.amount)+'</b><span class="sub">'+esc(fmtDate(p.date))+' · '+esc(p.method||'')+(p.months>1?' · '+p.months+' months':'')+'</span></span><span></span></li>'}).join('')+'</ul>':'';
   sheet('<h3>'+(id?esc(m.name):'Add member')+'</h3>'
     +F('Full name','m-name','<input id="m-name" value="'+esc(m.name)+'" autocomplete="off">')
     +F('Plan','m-plan','<input id="m-plan" list="m-plans" value="'+esc(m.plan||'')+'" placeholder="CrossFit Unlimited"><datalist id="m-plans"><option value="CrossFit Unlimited"><option value="Hyrox Club"><option value="CrossFit + Hyrox"><option value="Student"></datalist>')
     +'<div class="two">'+F('Monthly fee (₱)','m-fee','<input id="m-fee" type="number" inputmode="numeric" min="0" value="'+esc(d.fee)+'">')+F('Next due date','m-due','<input id="m-due" type="date" value="'+esc(d.nextDue)+'">')+'</div>'
-    +F('Mobile number','m-phone','<input id="m-phone" type="tel" value="'+esc(d.phone||'')+'" placeholder="09XX XXX XXXX">','Used to copy reminder texts. Only coaches can see it.')
+    +'<div class="two">'+F('Balance (₱)','m-bal','<input id="m-bal" type="number" inputmode="decimal" min="0" step="0.01" value="'+esc(d.balance||0)+'">')+F('Usual payment','m-cycle','<select id="m-cycle">'+opts([[1,'1 month'],[3,'3 months'],[6,'6 months'],[12,'12 months']],d.cycle||1)+'</select>')+'</div>'
+    +F('Mobile number','m-phone','<input id="m-phone" type="tel" value="'+esc(d.phone||'')+'" placeholder="09XX XXX XXXX">','Used for reminder texts. Only coaches can see it.')
     +'<div class="acts-row"><button class="btn accent" data-act="member-save" data-id="'+esc(id||'')+'">'+(id?'Save changes':'Add member')+'</button>'
-    +(id?'<button class="btn ghost" data-act="member-freeze" data-id="'+esc(id)+'">'+(m.active?'Freeze':'Unfreeze')+'</button><button class="btn danger" data-act="member-del" data-id="'+esc(id)+'">Delete</button>':'')+'<button class="btn ghost" data-act="close">Cancel</button></div>'+hist);
+    +(id?(d.hold?'<button class="btn ghost" data-act="dues-resume" data-id="'+esc(id)+'">Resume</button>':'<button class="btn ghost" data-act="member-hold" data-id="'+esc(id)+'">Hold</button>')+'<button class="btn ghost" data-act="member-freeze" data-id="'+esc(id)+'">'+(m.active?'Freeze':'Unfreeze')+'</button><button class="btn danger" data-act="member-del" data-id="'+esc(id)+'">Delete</button>':'')+'<button class="btn ghost" data-act="close">Cancel</button></div>'+hist);
 }
 function openPaid(id){
   var i=dueInfo(id);if(!i)return;
   sheet('<h3>Record payment</h3><p class="muted" style="margin:-8px 0 14px">'+esc(i.m.name)+' · '+esc(statusLabel(i))+'</p>'
-    +'<div class="two">'+F('Months paid','pd-months','<select id="pd-months">'+opts([[1,'1 month'],[2,'2 months'],[3,'3 months']],1)+'</select>')+F('Amount (₱)','pd-amt','<input id="pd-amt" type="number" inputmode="numeric" min="0" value="'+esc(i.d.fee)+'" data-fee="'+esc(i.d.fee)+'">')+'</div>'
+    +'<div class="two">'+F('Months paid','pd-months','<select id="pd-months">'+opts([[1,'1 month'],[2,'2 months'],[3,'3 months'],[6,'6 months'],[12,'12 months']],i.d.cycle||1)+'</select>')+F('Amount (₱)','pd-amt','<input id="pd-amt" type="number" inputmode="numeric" min="0" value="'+esc((Number(i.d.fee)||0)*(i.d.cycle||1))+'" data-fee="'+esc(i.d.fee)+'">')+'</div>'
     +'<div class="two">'+F('Method','pd-method','<select id="pd-method">'+opts(['Cash','GCash','Bank transfer','Other'])+'</select>')+F('Date paid','pd-date','<input id="pd-date" type="date" value="'+TODAY()+'" max="'+TODAY()+'">')+'</div>'
     +'<p class="note" id="pd-next" style="margin-bottom:12px"></p>'
     +'<div class="acts-row"><button class="btn accent" data-act="paid-save" data-id="'+esc(id)+'">Save payment</button><button class="btn ghost" data-act="close">Cancel</button></div>');
   paidSync(id);
 }
 function paidSync(id){var i=dueInfo(id);var n=Number(V('pd-months'))||1;$('pd-next').textContent='Next due date will be '+fmtDate(addMonths(i.d.nextDue,n,i.d.dueDay),{weekday:'short',month:'long',day:'numeric'})+'.'}
+function openResume(id){
+  var i=dueInfo(id);if(!i||!i.d.hold)return;
+  sheet('<h3>Resume membership</h3><p class="muted" style="margin:-8px 0 12px">'+esc(i.m.name)+' · on hold since '+esc(fmtDate(i.d.holdFrom||TODAY()))+' · due '+esc(fmtDate(i.d.nextDue))+'</p>'
+    +F('Resume date','rs-date','<input id="rs-date" type="date" value="'+TODAY()+'" min="'+esc(i.d.holdFrom||TODAY())+'" data-id="'+esc(id)+'">')
+    +'<p class="note" id="rs-calc" style="margin-bottom:12px"></p><div class="acts-row"><button class="btn accent" data-act="resume-save" data-id="'+esc(id)+'">Resume and move due date</button><button class="btn ghost" data-act="close">Cancel</button></div>');
+  resumeSync(id);
+}
+function resumeDays(i,date){return Math.max(0,diffDays(date,i.d.holdFrom||date))}
+function resumeSync(id){var i=dueInfo(id);if(!i)return;var dt=V('rs-date');if(!dt){$('rs-calc').textContent='Pick a resume date.';return}var n=resumeDays(i,dt);$('rs-calc').textContent='Held '+plural(n,'day')+'. New due date: '+fmtDate(addDays(i.d.nextDue,n),{weekday:'short',month:'long',day:'numeric'})+'.'}
+function downloadFile(name,text){var u=URL.createObjectURL(new Blob([text],{type:'application/json'}));var a=document.createElement('a');a.href=u;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(function(){URL.revokeObjectURL(u)},1000)}
+function backupData(){
+  return {app:'forge-davao',version:1,exported:new Date().toISOString(),members:Object.keys(S.members).map(function(id){var m=S.members[id],d=S.dues[id]||{};return Object.assign({id:id},{name:m.name,plan:m.plan||'',active:m.active!==false,joined:m.joined||''},{fee:d.fee||0,nextDue:d.nextDue||'',dueDay:d.dueDay||null,phone:d.phone||'',balance:d.balance||0,cycle:d.cycle||1,hold:!!d.hold,holdFrom:d.holdFrom||'',payments:d.payments||[]})})};
+}
+function parseBackup(text){
+  var p=JSON.parse(text),arr=Array.isArray(p)?p:p.members;if(!Array.isArray(arr))throw new Error('bad');
+  var out=[];
+  arr.forEach(function(x,k){
+    if(!x||!x.name)return;
+    var due=x.nextDue||x.due;if(!/^\d{4}-\d{2}-\d{2}$/.test(due||''))return;
+    var legacy=!x.nextDue;var id=legacy?('ml_'+String(x.id||k)):String(x.id||rid('m_'));
+    var hold=!!x.hold;
+    out.push({id:id,m:{name:String(x.name),plan:String(x.plan||''),active:x.active!==false,joined:x.joined||TODAY()},d:{fee:Number(x.fee)||0,nextDue:due,dueDay:x.dueDay||parseD(due).getDate(),phone:String(x.phone||''),balance:Number(x.balance)||0,cycle:[1,3,6,12].indexOf(Number(x.cycle))>=0?Number(x.cycle):1,hold:hold,holdFrom:hold?(x.holdFrom||TODAY()):'',payments:Array.isArray(x.payments)?x.payments:[]},legacy:legacy});
+  });
+  if(!out.length)throw new Error('empty');
+  return out;
+}
+var isInteger=Number.isInteger;
+async function smsCall(body){
+  if(env.mode!=='live'){toast('Texting works once the app is connected to your Supabase project.');return null}
+  try{
+    var r=await env.sb.functions.invoke('send-dues-sms',{body:body});
+    if(r.error){var msg=r.error.message||'failed';try{var j=r.error.context&&await r.error.context.json();if(j&&j.error)msg=j.error}catch(e){}toast('Could not send: '+msg);return null}
+    if(r.data&&r.data.error){toast('Could not send: '+r.data.error);return null}
+    return r.data;
+  }catch(e){toast('Could not reach the texting service.');return null}
+}
+function openSmsPreview(r){
+  var l=r.items||[];
+  sheet('<h3>Send reminders now</h3>'+(l.length?'<p class="muted" style="margin:-8px 0 10px">'+plural(l.length,'text')+' will go out. Reminders already sent for a due date are not repeated.</p><ul class="hist">'+l.map(function(x){return '<li><span><span class="nm">'+esc(nameOf(x.member_id))+'</span><span class="sub">'+esc(x.message)+'</span></span></li>'}).join('')+'</ul><div class="acts-row" style="margin-top:14px"><button class="btn accent" data-act="sms-send">Send '+plural(l.length,'text')+'</button><button class="btn ghost" data-act="close">Cancel</button></div>':'<p class="muted">Nothing to send right now. Either everyone has been reminded, or nobody matches your reminder days.</p><div class="acts-row" style="margin-top:14px"><button class="btn ghost" data-act="close">Close</button></div>'));
+}
+function smsHref(phone,msg){return 'sms:'+String(phone).replace(/[^\d+]/g,'')+'?&body='+encodeURIComponent(msg)}
 function openRemind(id){
   var i=dueInfo(id);if(!i)return;
   var ph=i.d.phone?'<p class="mono" style="margin-bottom:10px">'+esc(i.d.phone)+'</p>':'<p class="note" style="margin-bottom:10px">No mobile number on file. Add one from the member card.</p>';
-  sheet('<h3>Remind '+esc(i.m.name.split(' ')[0])+'</h3>'+ph+F('Message','f-msg','<textarea id="f-msg" rows="6">'+esc(reminderText(i))+'</textarea>','Copy it, then send by SMS, Messenger or Viber. This app does not send texts itself.')
-    +'<div class="acts-row"><button class="btn accent" data-act="copy" data-src="f-msg">Copy message</button>'+(i.d.phone?'<button class="btn ghost" data-act="copy-text" data-t="'+esc(i.d.phone)+'">Copy number</button>':'')+'<button class="btn ghost" data-act="close">Close</button></div>');
+  sheet('<h3>Remind '+esc(i.m.name.split(' ')[0])+'</h3>'+ph+F('Message','f-msg','<textarea id="f-msg" rows="6" data-phone="'+esc(i.d.phone||'')+'">'+esc(reminderText(i))+'</textarea>','Tap Open Messages to send it from your phone, or copy it for Messenger or Viber. You can edit the words first.')
+    +'<div class="acts-row">'+(i.d.phone?'<a class="btn accent" id="f-sms" href="'+smsHref(i.d.phone,reminderText(i))+'">Open Messages</a>':'')+'<button class="btn '+(i.d.phone?'ghost':'accent')+'" data-act="copy" data-src="f-msg">Copy message</button>'+(i.d.phone?'<button class="btn ghost" data-act="copy-text" data-t="'+esc(i.d.phone)+'">Copy number</button>':'')+'<button class="btn ghost" data-act="close">Close</button></div>');
 }
 function openQueue(){
   var l=duesAll().filter(function(i){return i.st==='overdue'||i.st==='soon'}).sort(function(a,b){return a.days-b.days});
-  sheet('<h3>Reminders to send</h3>'+(l.length?'<ul class="hist">'+l.map(function(i){return '<li><span><span class="nm">'+esc(i.m.name)+'</span><span class="sub">'+esc(statusLabel(i))+' · '+esc(i.d.phone||'no number')+'</span></span><button class="btn sm accent" data-act="copy-remind" data-id="'+esc(i.id)+'">Copy text</button></li>'}).join('')+'</ul>':'<p class="muted">Everyone is paid up.</p>')+'<div class="acts-row" style="margin-top:14px"><button class="btn ghost" data-act="close">Close</button></div>');
+  sheet('<h3>Reminders to send</h3>'+(l.length?'<ul class="hist">'+l.map(function(i){return '<li><span><span class="nm">'+esc(i.m.name)+'</span><span class="sub">'+esc(statusLabel(i))+' · '+esc(i.d.phone||'no number')+'</span></span>'+(i.d.phone?'<a class="btn sm accent" href="'+smsHref(i.d.phone,reminderText(i))+'">Text</a>':'')+'<button class="btn sm ghost" data-act="copy-remind" data-id="'+esc(i.id)+'">Copy</button></li>'}).join('')+'</ul>':'<p class="muted">Everyone is paid up.</p>')+'<div class="acts-row" style="margin-top:14px"><button class="btn ghost" data-act="close">Close</button></div>');
 }
 function openAnn(){
   sheet('<h3>Post announcement</h3>'+F('Title','a-title','<input id="a-title" placeholder="Gym closed for the holiday">')+F('Message','a-body','<textarea id="a-body" rows="5" placeholder="What members need to know"></textarea>')
@@ -844,6 +998,13 @@ function openSettings(){
   var g=S.settings.gym||{};var n=sampleCount();
   sheet('<h3>Gym settings</h3>'+F('Payment note in reminders','s-note','<textarea id="s-note" rows="3" placeholder="Pay at the front desk or send your proof of payment here.">'+esc(g.payNote||'')+'</textarea>','Added to every reminder text. Put your GCash or bank details here if you want members to have them.')
     +F('Mark as due soon (days before)','s-lead','<input id="s-lead" type="number" inputmode="numeric" min="1" max="14" value="'+esc(g.leadDays||3)+'">')
+    +F('Reminder text','s-tpl','<textarea id="s-tpl" rows="4">'+esc(g.smsTemplate||DEF_TPL)+'</textarea>','Used when you tap Remind on a member. Words in braces fill in: {first} {name} {plan} {when} {amount_line} {balance_line} {paynote}')
+    +(SMS_ON?('<div class="sec-row" style="margin:20px 0 6px"><h2 class="sec" style="font-size:18px">Automatic text reminders</h2></div>'
+    +'<div class="field"><label for="s-sms" style="display:flex;gap:10px;align-items:center;text-transform:none;letter-spacing:0;font:600 15px var(--font-body);color:var(--ink)"><input id="s-sms" type="checkbox" style="width:22px;height:22px;min-height:0"'+(g.smsOn?' checked':'')+'> Send reminders automatically every morning (9 AM)</label></div>'
+    +'<div class="two">'+F('Days before due','s-before','<input id="s-before" inputmode="numeric" value="'+esc((g.smsBefore||[3,0]).join(', '))+'" placeholder="3, 0">','0 = on the due date')+F('Days after due','s-after','<input id="s-after" inputmode="numeric" value="'+esc((g.smsAfter||[3,7]).join(', '))+'" placeholder="3, 7">','Overdue follow-ups')+'</div>'
+    +'<div class="acts-row"><button class="btn sm ghost" data-act="sms-preview">Send reminders now</button><button class="btn sm ghost" data-act="sms-log">Text log</button></div>'
+    +'<div class="two" style="margin-top:12px">'+F('Send a test text to','s-testnum','<input id="s-testnum" type="tel" placeholder="09XX XXX XXXX">')+'<div class="field" style="align-self:end"><button class="btn sm ghost" data-act="sms-test" style="width:100%">Send test</button></div></div>'
+    +'<p class="note">Texts go out through your Supabase project and Semaphore. Settings are saved with the button below. Only members with a mobile number, who are not frozen or on hold, get texts, and each reminder is sent once.</p>'):'')
     +'<div class="acts-row"><button class="btn accent" data-act="settings-save">Save settings</button><button class="btn ghost" data-act="close">Cancel</button></div>'
     +'<div class="acts-row" style="margin-top:18px"><button class="btn ghost" data-act="approvals">Sign-ups and access</button>'+(staff()&&!mySelf()?'<button class="btn ghost" data-act="link-self">Link me as a member</button>':'')+'</div>'+claimsHtml()+(n?'<div class="note" style="margin-top:20px"><b>'+n+' sample records</b> are in the app so you can try it out. Clear them before you add your real members.<div class="acts-row"><button class="btn sm danger" data-act="clear-sample">Clear sample data</button></div></div>':''));
 }
@@ -860,14 +1021,17 @@ var ACT={
   tab:function(d){ui.tab=d.tab;store.set('forge.tab',d.tab);render();window.scrollTo(0,0)},
   close:function(){closeSheet()},
   'wod-shift':function(d){ui.wodDate=addDays(ui.wodDate||TODAY(),Number(d.n));render()},
-  'wod-today':function(){ui.wodDate=null;render()},
+  'wod-today':function(){ui.wodDate=null;ui.pq='';render()},
+  'wod-open':function(d){ui.wodDate=d.d;ui.pq='';render()},
   'wod-edit':function(){openWorkoutEditor(ui.wodDate||TODAY())},
   'blk-add':function(){$('w-blocks').insertAdjacentHTML('beforeend',blockEdit({label:'',type:'metcon',text:''}))},
   'blk-rm':function(d,el){el.closest('.blkedit').remove()},
+  'blk-up':function(d,el){var b=el.closest('.blkedit'),p=b.previousElementSibling;if(p){b.parentNode.insertBefore(b,p);b.scrollIntoView({block:'nearest'})}},
+  'blk-down':function(d,el){var b=el.closest('.blkedit'),n=b.nextElementSibling;if(n){b.parentNode.insertBefore(n,b);b.scrollIntoView({block:'nearest'})}},
   'wod-save':async function(d){
-    var blocks=[].slice.call(document.querySelectorAll('.blkedit')).map(function(b){return {id:b.dataset.bid||rid('b_'),label:b.querySelector('.blk-label').value.trim(),text:b.querySelector('.blk-text').value.trim(),type:b.querySelector('.blk-type').value,scoring:b.querySelector('.blk-score').value,rx:(function(){var q=function(c){return b.querySelector(c).value.trim()},sc=b.querySelector('.blk-score').value,o={};if(sc==='load'||sc==='reps'){var st=Math.min(12,Math.floor(Number(q('.blk-sets'))||0));if(st>0)o.sets=st;if(q('.blk-repst'))o.repsT=q('.blk-repst');if(q('.blk-tempo'))o.tempo=q('.blk-tempo');if(q('.blk-rest'))o.rest=q('.blk-rest');if(demoOk(q('.blk-demo')))o.demo=q('.blk-demo')}return o})()}}).filter(function(b){return b.text||(b.scoring!=='none'&&b.label)});
+    var blocks=[].slice.call(document.querySelectorAll('.blkedit')).map(function(b){return {id:b.dataset.bid||rid('b_'),label:b.querySelector('.blk-label').value.trim(),text:b.querySelector('.blk-text').value.trim(),type:b.querySelector('.blk-type').value,scoring:b.querySelector('.blk-score').value,intensity:b.querySelector('.blk-int').value.trim().slice(0,24),notes:b.querySelector('.blk-notes').value.trim().slice(0,600),rx:(function(){var q=function(c){return b.querySelector(c).value.trim()},sc=b.querySelector('.blk-score').value,o={};if(sc==='load'||sc==='reps'){var st=Math.min(12,Math.floor(Number(q('.blk-sets'))||0));if(st>0)o.sets=st;if(q('.blk-repst'))o.repsT=q('.blk-repst');if(q('.blk-tempo'))o.tempo=q('.blk-tempo');if(q('.blk-rest'))o.rest=q('.blk-rest');if(demoOk(q('.blk-demo')))o.demo=q('.blk-demo')}return o})()}}).filter(function(b){return b.text||b.notes||(b.scoring!=='none'&&b.label)});
     if(!V('w-title').trim()&&!blocks.length){toast('Add a title or at least one block.');return}
-    var ok=await safely(function(){return put('workouts',d.date,{date:d.date,title:V('w-title').trim(),track:V('w-track'),briefing:V('w-brief').trim(),blocks:blocks.map(function(b){return Object.assign({id:b.id,label:b.label||'Workout',text:b.text,type:b.type,scoring:b.scoring},b.rx)}),scaling:V('w-scale').trim()})});
+    var ok=await safely(function(){return put('workouts',d.date,{date:d.date,title:V('w-title').trim(),track:V('w-track'),briefing:V('w-brief').trim(),blocks:blocks.map(function(b){return Object.assign({id:b.id,label:b.label||'Workout',text:b.text,type:b.type,scoring:b.scoring,intensity:b.intensity,notes:b.notes},b.rx)}),scaling:V('w-scale').trim()})});
     if(ok){closeSheet();toast('Workout posted.')}},
   'form-unit':function(d,el){var inp=$(d.t);if(inp)inp.value=d.u;[].slice.call(el.parentNode.children).forEach(function(b){b.setAttribute('aria-pressed',String(b===el))});if(d.t==='p-unit')prKindSync();var w=$('sl-weight');if(w&&d.t==='sl-unit')w.placeholder=d.u==='lb'?'225':'100'},
   'set-done':function(d){var dr=ui.drafts[d.dk];if(!dr)return;var x=dr.sets[Number(d.i)];x.done=!x.done;render()},
@@ -876,7 +1040,7 @@ var ACT={
     var w=S.workouts[d.date],bi=findBlock(d.date,d.bid);if(!w||!bi)return;
     if(!ui.who){toast(env.coach?'Choose a member at the top first.':'Pick your name first.');return}
     if(entriesFor(d.date,bi.id).some(function(e){return e.memberId===ui.who})){toast('Already logged. Ask a coach to clear it first.');return}
-    var key=d.date+'|'+bi.id+'|'+ui.who,dr=draftFor(key,bi),sc=bi.scoring,e={date:d.date,blockId:bi.id,label:bi.label,wod:w.title||'',type:bi.type,scoring:sc,note:(dr.note||'').trim()};
+    var key=d.date+'|'+bi.id+'|'+ui.who,dr=draftFor(key,bi),sc=bi.scoring,e={date:d.date,blockId:bi.id,label:bi.label,ex:(bi.text||'').slice(0,160),wod:w.title||'',type:bi.type,scoring:sc,note:(dr.note||'').trim()};
     if(sc==='load'||sc==='reps'){
       var sets=[],bad=0;
       dr.sets.forEach(function(x,i){if(!x.done||bad)return;var r=Math.floor(Number(x.r)||0),l=Number(x.l);
@@ -900,7 +1064,7 @@ var ACT={
     var w=S.workouts[d.date],bi=findBlock(d.date,d.bid);if(!w||!bi)return;
     var who=V('sl-who');if(!who){toast('Choose the member.');return}
     if(entriesFor(d.date,bi.id).some(function(x){return x.memberId===who})){toast('Already logged. Ask a coach to clear it first.');return}
-    var sc=bi.scoring,e={date:d.date,blockId:bi.id,label:bi.label,wod:w.title||'',type:bi.type,scoring:sc,note:V('sl-note').trim()};
+    var sc=bi.scoring,e={date:d.date,blockId:bi.id,label:bi.label,ex:(bi.text||'').slice(0,160),wod:w.title||'',type:bi.type,scoring:sc,note:V('sl-note').trim()};
     if(bi.type==='metcon'&&sc!=='note')e.division=V('sl-div')||'Rx';
     if(sc==='time'){var s=parseSecs(V('sl-time'));if(!s){toast('Enter a time like 12:45.');return}e.value=s}
     else if(sc==='amrap'){var r=Math.floor(Number(V('sl-rounds'))||0),x=Math.floor(Number(V('sl-xreps'))||0);if(!(r>0||x>0)||x>999){toast('Enter rounds and extra reps.');return}e.rounds=r;e.xreps=x;e.value=r*1000+x}
@@ -928,6 +1092,9 @@ var ACT={
   'class-del':async function(d,el){if(!armed(el,'Tap again to delete'))return;if(await safely(function(){return del('schedule',d.id)})){toast('Class deleted.');openSchedMgr()}},
   'pr-log':function(){openPrLog()},
   'pr-view':function(d){ui.prView=d.v;render()},
+  'pr-tab':function(d){ui.prTab=d.v;render()},
+  'log-type':function(d){ui.lt=d.t;ui.lmax=60;render()},
+  'log-more':function(){ui.lmax=(ui.lmax||60)+60;render()},
   'pr-move':function(d){ui.lbMove=d.mv;render()},
   'pr-detail':function(d){openPrDetail(d.m,d.mv)},
   'pr-save':async function(){
@@ -944,6 +1111,25 @@ var ACT={
   'claim-reset':async function(d,el){if(!armed(el,'Tap again to unlink'))return;if(await safely(async function(){await del('claims',d.u);await del('reservations',d.u);await del('mydues',d.u);await del('scores',d.u)})){toast('Member unlinked.');openSettings()}},
   'demo-role':function(){env.coach=!env.coach;if(env.coach){delete S.claims.demo;ui.who=null}else{S.claims.demo={memberId:'m4'};ui.who='m4';ui.tab='classes'}$('who').dataset.sig='';render();window.scrollTo(0,0)},
   'dues-filter':function(d){ui.filter=d.f;render()},
+  'dues-view':function(d){ui.dview=d.v;render()},
+  'dues-cal':function(d){var n=Number(d.n);if(n===0){var t=new Date();ui.calY=t.getFullYear();ui.calM=t.getMonth();ui.calSel=TODAY()}else{ui.calM+=n;if(ui.calM<0){ui.calM=11;ui.calY--}if(ui.calM>11){ui.calM=0;ui.calY++}}render()},
+  'dues-day':function(d){ui.calSel=d.d;render()},
+  'dues-resume':function(d){openResume(d.id)},
+  'member-hold':async function(d){if(await safely(function(){return patch('dues',d.id,{hold:true,holdFrom:TODAY()})})){closeSheet();toast('Membership on hold. Resume it to move the due date.')}},
+  'resume-save':async function(d){
+    var i=dueInfo(d.id),dt=V('rs-date');if(!i||!dt){toast('Pick a resume date.');return}
+    var n=resumeDays(i,dt),nd=addDays(i.d.nextDue,n);
+    if(await safely(function(){return patch('dues',d.id,{hold:false,holdFrom:'',nextDue:nd,dueDay:parseD(nd).getDate()})})){closeSheet();toast('Resumed. Next due '+fmtShort(nd)+'.')}},
+  'dues-backup':function(){downloadFile('forge-davao-backup-'+TODAY()+'.json',JSON.stringify(backupData(),null,2));toast('Backup saved to your downloads.')},
+  'dues-restore':function(){
+    var inp=document.createElement('input');inp.type='file';inp.accept='.json,application/json';
+    inp.onchange=function(){var f=inp.files&&inp.files[0];if(!f)return;var r=new FileReader();r.onload=async function(){
+      var list;try{list=parseBackup(r.result)}catch(e){toast('That file is not a valid backup.');return}
+      var legacy=list.some(function(x){return x.legacy});
+      if(!window.confirm('Add or update '+list.length+' members from this backup?'+(legacy?'\nThis file is from the old reminder app. Monthly fees are not in it, so they start at 0. Set each fee afterwards.':'')))return;
+      if(await safely(async function(){for(var k=0;k<list.length;k++){var x=list[k];await put('members',x.id,x.m);await put('dues',x.id,x.d)}}))toast('Restored '+list.length+' members.');
+    };r.readAsText(f)};
+    inp.click()},
   'dues-add':function(){openMember(null)},
   'dues-member':function(d){openMember(d.id)},
   'dues-paid':function(d){openPaid(d.id)},
@@ -959,8 +1145,8 @@ var ACT={
     if(!due){toast('Pick the next due date.');return}
     var anchor=parseD(due).getDate();
     var ok=await safely(async function(){
-      if(d.id){var cur=S.dues[d.id]||{};await patch('members',d.id,{name:name,plan:V('m-plan').trim()});await put('dues',d.id,Object.assign({},cur,{fee:fee,nextDue:due,dueDay:cur.nextDue===due?(cur.dueDay||anchor):anchor,phone:V('m-phone').trim(),payments:cur.payments||[]}))}
-      else{var id=rid('m_');await put('members',id,{name:name,plan:V('m-plan').trim(),active:true,joined:TODAY()});await put('dues',id,{fee:fee,nextDue:due,dueDay:anchor,phone:V('m-phone').trim(),payments:[]})}});
+      if(d.id){var cur=S.dues[d.id]||{};await patch('members',d.id,{name:name,plan:V('m-plan').trim()});await put('dues',d.id,Object.assign({},cur,{fee:fee,nextDue:due,dueDay:cur.nextDue===due?(cur.dueDay||anchor):anchor,phone:V('m-phone').trim(),balance:Number(V('m-bal'))||0,cycle:Number(V('m-cycle'))||1,payments:cur.payments||[]}))}
+      else{var id=rid('m_');await put('members',id,{name:name,plan:V('m-plan').trim(),active:true,joined:TODAY()});await put('dues',id,{fee:fee,nextDue:due,dueDay:anchor,phone:V('m-phone').trim(),balance:Number(V('m-bal'))||0,cycle:Number(V('m-cycle'))||1,payments:[]})}});
     if(ok){closeSheet();toast(d.id?'Member updated.':'Member added.')}},
   'member-freeze':async function(d){var m=S.members[d.id];if(await safely(function(){return patch('members',d.id,{active:!m.active})})){closeSheet();toast(m.active?'Membership frozen.':'Membership active again.')}},
   'member-del':async function(d,el){if(!armed(el,'Tap again to delete'))return;if(await safely(async function(){await del('members',d.id);await del('dues',d.id)})){closeSheet();toast('Member deleted.')}},
@@ -979,7 +1165,18 @@ var ACT={
   settings:function(){openSettings()},
   'settings-save':async function(){
     var lead=Math.min(14,Math.max(1,parseInt(V('s-lead'),10)||3));
-    if(await safely(function(){return put('settings','gym',{payNote:V('s-note').trim(),leadDays:lead})})){closeSheet();toast('Settings saved.')}},
+    var nums=function(id,dflt){var l=V(id).split(/[\s,]+/).filter(Boolean).map(Number).filter(function(n){return isInteger(n)&&n>=0&&n<=60});var u=[];l.forEach(function(n){if(u.indexOf(n)<0)u.push(n)});return u.length?u.sort(function(a,b){return a-b}):(V(id).trim()===''?[]:dflt)};
+    var rec=Object.assign({},S.settings.gym||{},{payNote:V('s-note').trim(),leadDays:lead,smsTemplate:(V('s-tpl').trim()===DEF_TPL?'':V('s-tpl').trim())});
+    if(SMS_ON)Object.assign(rec,{smsOn:!!($('s-sms')&&$('s-sms').checked),smsBefore:nums('s-before',[3,0]),smsAfter:nums('s-after',[3,7]).filter(function(n){return n>0})});
+    if(await safely(function(){return put('settings','gym',rec)})){closeSheet();toast('Settings saved.')}},
+  'sms-preview':async function(){var r=await smsCall({action:'run',dryRun:true});if(r)openSmsPreview(r)},
+  'sms-send':async function(){closeSheet();var r=await smsCall({action:'run'});if(r)toast('Sent '+r.sent+', failed '+r.failed+', skipped '+r.skipped+'.')},
+  'sms-test':async function(){var to=V('s-testnum').trim();if(!to){toast('Type a mobile number first.');return}var r=await smsCall({action:'test',to:to});if(r)toast('Test text sent.')},
+  'sms-log':async function(){
+    if(env.mode!=='live'){toast('The text log needs your Supabase project.');return}
+    var r=await env.sb.from('sms_log').select('*').order('sent_at',{ascending:false}).limit(40);
+    if(r.error){toast('Could not load the log. Did you run sms-setup.sql?');return}
+    sheet('<h3>Text log</h3>'+(r.data.length?'<ul class="hist">'+r.data.map(function(x){return '<li><span><span class="nm">'+esc(nameOf(x.member_id))+'</span><span class="sub">'+esc(new Date(x.sent_at).toLocaleString('en-PH',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}))+' · '+esc(x.phone||'')+(x.status==='failed'?' · '+esc(x.error||'failed'):'')+'</span></span><span class="pill '+(x.status==='sent'?'ok':'bad')+'">'+esc(x.status)+'</span></li>'}).join('')+'</ul>':'<p class="muted">No texts yet.</p>')+'<div class="acts-row" style="margin-top:14px"><button class="btn ghost" data-act="close">Close</button></div>')},
   'clear-sample':async function(d,el){
     if(!armed(el,'Tap again to clear all samples'))return;
     var jobs=[];['members','dues','workouts','schedule','announcements','prs','reservations','scores','logs'].forEach(function(c){Object.keys(S[c]||{}).forEach(function(k){if(S[c][k].sample)jobs.push([c,k])})});
@@ -1000,6 +1197,19 @@ document.addEventListener('change',function(e){
   else if(id==='pd-months'){var a=$('pd-amt');a.value=Number(a.dataset.fee)*Number(e.target.value);var sheetBtn=document.querySelector('[data-act="paid-save"]');paidSync(sheetBtn.dataset.id)}
 });
 document.addEventListener('input',function(e){var t=e.target;if(!t||!t.dataset||!t.dataset.dk)return;var dr=ui.drafts[t.dataset.dk];if(!dr)return;var f=t.dataset.f;if(f==='l'||f==='r'&&t.dataset.i!=null){var x=dr.sets[Number(t.dataset.i)];if(x)x[f]=t.value}else dr[f]=t.value});
+document.addEventListener('input',function(e){var t=e.target;if(!t||!t.id)return;if(t.id==='f-msg'){var a=$('f-sms');if(a&&t.dataset.phone)a.href=smsHref(t.dataset.phone,t.value);return}if(t.id==='dq'){ui.dq=t.value;scheduleRender()}else if(t.id==='pq'){ui.pq=t.value;scheduleRender()}else if(t.id==='lq'){ui.lq=t.value;ui.lmax=60;scheduleRender()}else if(t.id==='rs-date')resumeSync(t.dataset.id)});
+var dragState=null;
+document.addEventListener('pointerdown',function(e){var h=e.target.closest&&e.target.closest('[data-drag]');if(!h)return;var blk=h.closest('.blkedit');if(!blk)return;e.preventDefault();dragState={el:blk,panel:blk.closest('.panel')};blk.classList.add('dragging');try{h.setPointerCapture(e.pointerId)}catch(x){}});
+document.addEventListener('pointermove',function(e){
+  if(!dragState)return;var box=dragState.el.parentNode,before=null;
+  var sibs=[].slice.call(box.children).filter(function(x){return x!==dragState.el});
+  for(var i=0;i<sibs.length;i++){var r=sibs[i].getBoundingClientRect();if(e.clientY<r.top+r.height/2){before=sibs[i];break}}
+  if(before!==dragState.el.nextElementSibling)box.insertBefore(dragState.el,before);
+  var p=dragState.panel;if(p){var pr=p.getBoundingClientRect();if(e.clientY<pr.top+56)p.scrollTop-=14;else if(e.clientY>pr.bottom-56)p.scrollTop+=14}
+});
+function endDrag(){if(dragState){dragState.el.classList.remove('dragging');dragState=null}}
+document.addEventListener('pointerup',endDrag);document.addEventListener('pointercancel',endDrag);
+document.addEventListener('change',function(e){var t=e.target;if(t&&t.id==='wod-jump'&&t.value){ui.wodDate=t.value;ui.pq='';render()}});
 document.addEventListener('keydown',function(e){if(e.key==='Escape')closeSheet()});
 
 /* ---------- boot ---------- */
@@ -1011,7 +1221,7 @@ async function resolveNames(){
 }
 function subscribeAll(){
   var db=env.db,t=TODAY();
-  var defs=[['members',db.collection('members')],['schedule',db.collection('schedule')],['claims',db.collection('claims')],['prs',db.collection('prs')],['reservations',db.collection('reservations')],['workouts',db.collection('workouts').where('date','>=',addDays(t,-30))],['announcements',db.collection('announcements')],['mydues',db.collection('mydues')],['scores',db.collection('scores')],['logs',db.collection('logs')]];
+  var defs=[['members',db.collection('members')],['schedule',db.collection('schedule')],['claims',db.collection('claims')],['prs',db.collection('prs')],['reservations',db.collection('reservations')],['workouts',db.collection('workouts')],['announcements',db.collection('announcements')],['mydues',db.collection('mydues')],['scores',db.collection('scores')],['logs',db.collection('logs')]];
   if(env.coach)defs.push(['dues',db.collection('dues')],['settings',db.collection('settings')]);
   env.expect=defs.map(function(d){return d[0]});
   defs.forEach(function(d){
